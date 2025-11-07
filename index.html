@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>ProbeAuth – Lightweight Authentication</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+  body { font-family: 'Inter', sans-serif; overflow-x: hidden; }
+  .fade-enter { opacity: 0; transform: translateY(20px); }
+  .fade-active { transition: all 1s ease; opacity: 1; transform: translateY(0); }
+  .fade-out { transition: all 0.6s ease; opacity: 0; transform: scale(1.05); }
+  .neon-text {
+    text-shadow: 0 0 5px #60a5fa, 0 0 20px #3b82f6, 0 0 40px #1d4ed8;
+  }
+  .glow-btn {
+    background: linear-gradient(90deg,#3b82f6,#9333ea);
+    box-shadow: 0 0 20px rgba(59,130,246,0.5);
+    transition: all 0.3s ease;
+  }
+  .glow-btn:hover {
+    transform: scale(1.05);
+    box-shadow: 0 0 25px rgba(147,51,234,0.7);
+  }
+</style>
+</head>
+<body class="bg-gray-950 text-gray-100">
+
+<!-- =============== LANDING PAGE =============== -->
+<section id="landing" class="h-screen flex flex-col items-center justify-center text-center space-y-6">
+  <div class="fade-enter" id="landingText">
+    <h1 class="text-5xl md:text-6xl font-extrabold neon-text mb-2">ProbeAuth</h1>
+    <p class="text-lg md:text-xl text-gray-400">Lightweight Authentication for Automotive Systems</p>
+  </div>
+
+  <div class="mt-8 space-y-1">
+    <p class="text-gray-500 text-sm">Developed by</p>
+    <p class="text-lg font-semibold tracking-wide text-indigo-400">Ansh • Sri • Jaideep • Alex • Arthur • Nur </>
+  </div>
+
+  <button id="startBtn" class="mt-12 px-6 py-3 rounded-full glow-btn text-white font-semibold text-lg">
+    Start Simulation →
+  </button>
+
+  <div class="absolute bottom-6 text-xs text-gray-500">Hackathon 2025 — Hussar Academy</div>
+</section>
+
+<!-- =============== SIMULATION PAGE (hidden initially) =============== -->
+<section id="simPage" class="hidden">
+  <!-- The full LFSR Visualizer from before goes here -->
+  <iframe src="lfsrVisualizer.html" class="w-screen h-screen border-none"></iframe>
+</section>
+
+<script>
+window.addEventListener("DOMContentLoaded", () => {
+  const textEl = document.getElementById("landingText");
+  setTimeout(()=> textEl.classList.add("fade-active"), 100);
+
+  document.getElementById("startBtn").addEventListener("click", () => {
+    // Fade out landing
+    const landing = document.getElementById("landing");
+    landing.classList.add("fade-out");
+    setTimeout(() => {
+      landing.style.display = "none";
+      document.getElementById("simPage").classList.remove("hidden");
+    }, 600);
+  });
+});
+</script>
+
+</body>
+</html>

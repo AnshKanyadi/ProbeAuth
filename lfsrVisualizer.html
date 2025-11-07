@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>LFSR+ Auth Visualizer</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+  body { font-family: 'Inter', system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; transition: background 0.3s, color 0.3s; }
+  .dark body { background-color: #111827; color: #e5e7eb; }
+  .log-text { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; font-size: 0.85rem; white-space: pre-line; }
+</style>
+</head>
+<body class="bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-100">
+<div class="max-w-6xl mx-auto p-6">
+  <div class="flex items-center gap-3 mb-6">
+    <div class="bg-blue-600 text-white rounded-full p-2">
+      <svg width="28" height="28" viewBox="0 0 24 24"><path fill="white" d="M12 2L2 7v6c0 5 5 9 10 9s10-4 10-9V7l-10-5z"/></svg>
+    </div>
+    <div>
+      <h1 class="text-2xl font-bold">LFSR+ Probe Authentication Visualizer</h1>
+      <p class="text-sm text-gray-500 dark:text-gray-400">Interactive simulation of lightweight ECU–Probe authentication</p>
+    </div>
+  </div>
+
+  <!-- Controls -->
+  <div class="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4 mb-6">
+    <div>
+      <label class="text-xs text-gray-500">Probe Seed (hex)</label>
+      <input id="probeSeed" class="w-full p-2 rounded-md border dark:bg-gray-800 dark:border-gray-700" value="ACE1" />
+    </div>
+    <div>
+      <label class="text-xs text-gray-500">ECU Seed (hex)</label>
+      <input id="ecuSeed" class="w-full p-2 rounded-md border dark:bg-gray-800 dark:border-gray-700" value="ACE1" />
+    </div>
+    <div>
+      <label class="text-xs text-gray-500">Messages</label>
+      <input id="msgCount" type="number" min="1" class="w-full p-2 rounded-md border dark:bg-gray-800 dark:border-gray-700" value="20" />
+    </div>
+    <div>
+      <label class="text-xs text-gray-500">Window (W)</label>
+      <input id="windowInput" type="number" min="0" class="w-full p-2 rounded-md border dark:bg-gray-800 dark:border-gray-700" value="4" />
+    </div>
+    <div>
+      <label class="text-xs text-gray-500">Corrupt at msg #</label>
+      <input id="corruptAt" type="number" min="1" class="w-full p-2 rounded-md border dark:bg-gray-800 dark:border-gray-700" value="8" />
+    </div>
+    <div>
+      <label class="text-xs text-gray-500">Replay msg #</label>
+      <input id="replayAt" type="number" min="1" class="w-full p-2 rounded-md border dark:bg-gray-800 dark:border-gray-700" value="12" />
+    </div>
+  </div>
+
+  <div class="flex flex-wrap gap-3 mb-8">
+    <button id="runBtn" class="bg-blue-600 hover:bg-blue-700 text-white font-medium px-4 py-2 rounded-md">Run Simulation</button>
+    <button id="animBtn" class="bg-indigo-600 hover:bg-indigo-700 text-white font-medium px-4 py-2 rounded-md">Animate</button>
+    <button id="exportCSV" class="bg-gray-600 hover:bg-gray-700 text-white font-medium px-4 py-2 rounded-md">Export CSV</button>
+    <button id="toggleMode" class="bg-gray-700 hover:bg-gray-800 text-white font-medium px-4 py-2 rounded-md ml-auto">Toggle Dark Mode</button>
+  </div>
+
+  <!-- Graphs -->
+  <div class="grid md:grid-cols-2 gap-6 mb-8">
+    <div class="bg-white dark:bg-gray-800 p-4 rounded-lg shadow">
+      <canvas id="timelineCanvas" height="220"></canvas>
+      <p class="text-sm text-gray-500 dark:text-gray-400 mt-2">Timeline: green = accepted, red = rejected, <span style="color:#f59e0b">yellow</span> = replay reject</p>
+    </div>
+    <div class="bg-white dark:bg-gray-800 p-4 rounded-lg shadow">
+      <canvas id="keyChart" height="220"></canvas>
+      <p class="text-sm text-gray-500 dark:text-gray-400 mt-2">Rolling keystream bytes (k1, k2)</p>
+    </div>
+  </div>
+
+  <!-- Log -->
+  <div class="bg-black text-gray-100 rounded-lg p-3 h-60 overflow-y-auto log-text" id="log">Ready. Press "Run Simulation" to begin.</div>
+</div>
+
+<script>
+// ===== Utility functions =====
+function parseHex(s){try{return parseInt(s.trim(),16)&0xFFFF;}catch{return 0xACE1;}}
+function lfsrNextByte(state){
+  let s=state&0xFFFF,out=0;
+  for(let i=0;i<8;i++){let lsb=s&1;s>>>=1;if(lsb)s^=0xB400;out=((out<<1)|lsb)&0xFF;}
+  return {state:s&0xFFFF,byte:out};
+}
+const SBOX=[6,15,3,8,10,1,7,13,9,0,11,4,14,2,12,5];
+function sboxByte(v){let hi=(v>>4)&0xF,lo=v&0xF;return ((SBOX[hi]<<4)|SBOX[lo])&0xFF;}
+function tinyMix(data,ctr,k1,k2){
+  let x=data.reduce((a,b)=>(a+b)&0xFF,0);
+  let a=x^k1,b2=((x+ctr)&0xFF)^k2;
+  let t0=sboxByte(a),t1=sboxByte(b2);
+  t0=((t0<<3)|(t0>>5))&0xFF;t1=((t1<<5)|(t1>>3))&0xFF;
+  return ((t0<<8)|t1)&0xFFFF;
+}
+
+// ===== Simulation core =====
+let results=[];
+function simulate(){
+  const probeSeed=parseHex(document.getElementById('probeSeed').value);
+  const ecuSeed=parseHex(document.getElementById('ecuSeed').value);
+  const count=+document.getElementById('msgCount').value || 1;
+  const W=Math.max(0,+document.getElementById('windowInput').value || 0);
+  const corruptAt=+document.getElementById('corruptAt').value || -1;
+  const replayAt=+document.getElementById('replayAt').value || -1;
+
+  let probeState=probeSeed, ecuState=ecuSeed, lastAcceptedCtr=-1, recordedFrame=null;
+  results=[];
+
+  for(let i=0;i<count;i++){
+    const ctr=i+1;                 // message counter (1-based)
+    const data=[50+(i%5)];         // simple changing data
+
+    // Probe keystream
+    let r=lfsrNextByte(probeState); let k1=r.byte; probeState=r.state;
+    r=lfsrNextByte(probeState);     let k2=r.byte; probeState=r.state;
+    const tag=tinyMix(data,ctr,k1,k2);
+
+    // Base message as sent by probe
+    let msg={ idx:i, ctr, data:[...data], tag, k1, k2, verified:false, attack:null, replayRejected:false };
+
+    // Store first clean frame for replay later
+    if(!recordedFrame) recordedFrame={ ...msg };
+
+    // Inject corruption
+    if(i === corruptAt-1){
+      msg.attack='corruption';
+      msg.tag = (msg.tag ^ 0xFFFF) & 0xFFFF;
+    }
+
+    // Inject replay (copy exact earlier frame)
+    if(i === replayAt-1 && recordedFrame){
+      msg = { ...recordedFrame, idx:i, attack:'replay' };
+      // This keeps the earlier ctr, data, tag — anti-replay should classify it.
+    }
+
+    // ECU verification with sliding window
+    let ok=false, newState=ecuState;
+    for(let step=0; step<=W; step++){
+      let temp=ecuState;
+      for(let j=0;j<step;j++) temp = lfsrNextByte(temp).state;
+      let r1=lfsrNextByte(temp); let vk1=r1.byte; temp=r1.state;
+      let r2=lfsrNextByte(temp); let vk2=r2.byte; temp=r2.state;
+      const exp=tinyMix(msg.data, msg.ctr, vk1, vk2);
+      if(exp === msg.tag){ ok=true; newState=temp; break; }
+    }
+
+    // Anti-replay: any non-increasing ctr is replay-rejected,
+    // AND any explicit replay that fails verification is also replay-rejected.
+    if(ok && msg.ctr <= lastAcceptedCtr){
+      ok=false;
+      msg.replayRejected=true;
+    } else if (!ok && msg.attack === 'replay') {
+      // Tag didn't match (e.g., seeds changed), but it's still a replay attempt → mark yellow.
+      msg.replayRejected=true;
+    }
+
+    if(ok){
+      ecuState=newState;
+      lastAcceptedCtr = Math.max(lastAcceptedCtr, msg.ctr);
+    }
+    msg.verified=ok;
+    results.push(msg);
+  }
+
+  drawTimeline(results);
+  drawKeyChart(results);
+  renderLog(results);
+}
+
+// ===== Visualization =====
+let timelineChart, keyChart;
+
+// Keep original position but **1-based** on x-axis
+function buildTimelineDatasets(res){
+  const accepted = res.filter(r=>r.verified).map(r=>({x:r.idx+1, y:1}));
+  const replayRJ = res.filter(r=>r.replayRejected).map(r=>({x:r.idx+1, y:0.5}));
+  const rejected = res.filter(r=>!r.verified && !r.replayRejected).map(r=>({x:r.idx+1, y:0}));
+  return [
+    {label:'Accepted', data:accepted, backgroundColor:'#16a34a'},
+    {label:'Replay Rejected', data:replayRJ, backgroundColor:'#f59e0b'}, /* yellow/orange */
+    {label:'Rejected', data:rejected, backgroundColor:'#dc2626'},
+  ];
+}
+
+function drawTimeline(res){
+  const ctx=document.getElementById('timelineCanvas').getContext('2d');
+  if(timelineChart) timelineChart.destroy();
+
+  timelineChart = new Chart(ctx,{
+    type:'scatter',
+    data:{ datasets: buildTimelineDatasets(res) },
+    options:{
+      responsive:true,
+      animation:{ duration:400 },
+      scales:{
+        x:{ title:{display:true,text:'Message # (1-based)'}, ticks:{ stepSize:1 } },
+        y:{ display:false, min:-0.2, max:1.2 }
+      },
+      plugins:{ legend:{ labels:{ color:'#9ca3af' } } }
+    }
+  });
+}
+
+function drawKeyChart(res){
+  const ctx=document.getElementById('keyChart').getContext('2d');
+  if(keyChart) keyChart.destroy();
+
+  keyChart = new Chart(ctx,{
+    type:'line',
+    data:{
+      labels: res.map(r=>r.idx+1),
+      datasets:[
+        {label:'k1', data:res.map(r=>r.k1), borderColor:'#fbbf24', backgroundColor:'#fbbf24', tension:0.3, pointRadius:2},
+        {label:'k2', data:res.map(r=>r.k2), borderColor:'#3b82f6', backgroundColor:'#3b82f6', tension:0.3, pointRadius:2},
+      ]
+    },
+    options:{
+      responsive:true,
+      animation:{ duration:400 },
+      scales:{ y:{ min:0, max:255 } },
+      plugins:{ legend:{ labels:{ color:'#9ca3af' } } }
+    }
+  });
+}
+
+function renderLog(res){
+  const logDiv=document.getElementById('log');
+  logDiv.textContent='';
+  res.forEach(r=>{
+    const tagHex = '0x'+r.tag.toString(16).padStart(4,'0').toUpperCase();
+    let verdict = '❌ REJECT';
+    if (r.verified) verdict = '✅ ACCEPT';
+    else if (r.replayRejected) verdict = '🟨 REPLAY REJECT';
+    const attack = r.attack ? ` (${r.attack})` : '';
+    logDiv.textContent += `Msg ${String(r.idx+1).padStart(2)} | CTR=${r.ctr} | Data=${r.data} | Tag=${tagHex} -> ${verdict}${attack}\n`;
+  });
+}
+
+// ===== Export / Animate / Dark Mode =====
+function exportCSV(){
+  if(!results.length) return alert('No data');
+  let csv='idx,ctr,data,tag,k1,k2,verified,replayRejected,attack\n';
+  results.forEach(r=>{
+    csv+=`${r.idx},${r.ctr},"${r.data}",${r.tag},${r.k1},${r.k2},${r.verified},${r.replayRejected},${r.attack||''}\n`;
+  });
+  const blob=new Blob([csv],{type:'text/csv'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download='lfsr_sim.csv';
+  a.click();
+}
+
+function animatePoints(){
+  if(!timelineChart || !results.length) return;
+  const datasets = timelineChart.data.datasets;
+  const ctx = timelineChart.ctx;
+
+  let i = 0;
+  const max = results.length;
+
+  const timer = setInterval(()=>{
+    if(i >= max){
+      timelineChart.setActiveElements([]);
+      timelineChart.update();
+      clearInterval(timer);
+      return;
+    }
+
+    // Find dataset and index for the current message
+    let element = null;
+    for(let d=0; d<datasets.length; d++){
+      const idx = datasets[d].data.findIndex(p => p.x === i+1);
+      if(idx !== -1){ element = { datasetIndex:d, index:idx }; break; }
+    }
+
+    // Reset highlights
+    timelineChart.data.datasets.forEach(ds => {
+      ds.pointBackgroundColor = ds.data.map(()=>ds.backgroundColor);
+      ds.pointRadius = ds.data.map(()=>5);
+    });
+
+    // Highlight the current element
+    if(element){
+      const ds = timelineChart.data.datasets[element.datasetIndex];
+      ds.pointBackgroundColor[element.index] = "#ffffff";  // white highlight
+      ds.pointRadius[element.index] = 8;
+    }
+
+    timelineChart.update();
+    i++;
+  }, 400);
+}
+
+
+function toggleDark(){ document.documentElement.classList.toggle('dark'); }
+
+// ===== DOM bindings =====
+document.getElementById('runBtn').addEventListener('click', simulate);
+document.getElementById('animBtn').addEventListener('click', ()=>{ if(!results.length) simulate(); animatePoints(); });
+document.getElementById('exportCSV').addEventListener('click', exportCSV);
+document.getElementById('toggleMode').addEventListener('click', toggleDark);
+</script>
+</body>
+</html>
